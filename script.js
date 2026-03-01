@@ -1,886 +1,1403 @@
-// =============================================
-// ASCEND v2 — Gym, Habit, Calendar, Reminder, NoFap
-// Pure vanilla JS · localStorage persistence
-// =============================================
+/* ================================================================
+   ASCEND PRO — script.js
+   Modular vanilla JS. No frameworks. Full offline capability.
+   ================================================================
+   MODULES:
+   1. Storage & State
+   2. Helpers
+   3. Navigation
+   4. Dashboard
+   5. Workouts
+   6. Habits
+   7. Reminders
+   8. Calendar
+   9. NoFap
+   10. Analytics
+   11. Body Metrics
+   12. Goals
+   13. Focus Mode
+   14. Settings & Export
+   15. Init
+   ================================================================ */
 
-// ══════════════════════════════════════
-// STORAGE KEYS
-// ══════════════════════════════════════
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 1. STORAGE & STATE
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-const KEYS = {
-  workouts:   'ascend_workouts',
-  habits:     'ascend_habits',
-  habitLogs:  'ascend_habitLogs',
-  reminders:  'ascend_reminders',
-  nofap:      'ascend_nofap',
+const STORE = {
+  workouts:    'ap_workouts',
+  habits:      'ap_habits',
+  habitLogs:   'ap_habitLogs',
+  reminders:   'ap_reminders',
+  nofap:       'ap_nofap',
+  metrics:     'ap_metrics',
+  goals:       'ap_goals',
+  settings:    'ap_settings',
+  reflection:  'ap_reflection',
 };
 
-// ══════════════════════════════════════
-// APP STATE
-// ══════════════════════════════════════
-
-let state = {
-  workouts:      [],    // completed workout sessions
-  habits:        [],    // habit definitions
-  habitLogs:     {},    // { habitId: { 'YYYY-MM-DD': true } }
-  reminders:     [],    // reminder objects
-  nofap:         null,  // { startDate, longestStreak, relapses: ['YYYY-MM-DD'] }
-  activeWorkout: null,  // in-progress workout (not persisted)
+/** Central app state — everything in memory, synced to localStorage */
+const S = {
+  workouts:    [],
+  habits:      [],
+  habitLogs:   {},     // { id: { 'YYYY-MM-DD': true } }
+  reminders:   [],
+  nofap:       null,   // { startDate, longestStreak, relapses[] }
+  metrics:     [],     // [ { date, weight, bf, sleep, mood } ]
+  goals:       [],
+  settings:    { dark: true, hardMode: false },
+  reflection:  {},     // { 'YYYY-WW': text }
+  activeWk:    null,   // in-progress workout (not persisted)
 };
 
-// Calendar view state
-let calYear  = new Date().getFullYear();
-let calMonth = new Date().getMonth(); // 0-indexed
-
-// Reminder filter state
-let reminderFilter = 'today';
-
-// ══════════════════════════════════════
-// LOAD / SAVE
-// ══════════════════════════════════════
-
-function load() {
-  state.workouts  = JSON.parse(localStorage.getItem(KEYS.workouts)  || '[]');
-  state.habits    = JSON.parse(localStorage.getItem(KEYS.habits)    || '[]');
-  state.habitLogs = JSON.parse(localStorage.getItem(KEYS.habitLogs) || '{}');
-  state.reminders = JSON.parse(localStorage.getItem(KEYS.reminders) || '[]');
-  state.nofap     = JSON.parse(localStorage.getItem(KEYS.nofap)     || 'null');
+function loadAll() {
+  S.workouts  = lsGet(STORE.workouts,   []);
+  S.habits    = lsGet(STORE.habits,     []);
+  S.habitLogs = lsGet(STORE.habitLogs,  {});
+  S.reminders = lsGet(STORE.reminders,  []);
+  S.nofap     = lsGet(STORE.nofap,      null);
+  S.metrics   = lsGet(STORE.metrics,    []);
+  S.goals     = lsGet(STORE.goals,      []);
+  S.settings  = lsGet(STORE.settings,   { dark: true, hardMode: false });
+  S.reflection = lsGet(STORE.reflection, {});
 }
 
-function save(key) {
-  if (key === 'workouts')  localStorage.setItem(KEYS.workouts,  JSON.stringify(state.workouts));
-  if (key === 'habits')    localStorage.setItem(KEYS.habits,    JSON.stringify(state.habits));
-  if (key === 'habitLogs') localStorage.setItem(KEYS.habitLogs, JSON.stringify(state.habitLogs));
-  if (key === 'reminders') localStorage.setItem(KEYS.reminders, JSON.stringify(state.reminders));
-  if (key === 'nofap')     localStorage.setItem(KEYS.nofap,     JSON.stringify(state.nofap));
+function persist(key) {
+  const map = {
+    workouts: STORE.workouts, habits: STORE.habits, habitLogs: STORE.habitLogs,
+    reminders: STORE.reminders, nofap: STORE.nofap, metrics: STORE.metrics,
+    goals: STORE.goals, settings: STORE.settings, reflection: STORE.reflection,
+  };
+  if (map[key]) localStorage.setItem(map[key], JSON.stringify(S[key]));
 }
 
-// ══════════════════════════════════════
-// SHARED HELPERS
-// ══════════════════════════════════════
-
-function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
-
-/** Returns today as YYYY-MM-DD in local time */
-function today() {
-  const d = new Date();
-  return isoDate(d);
+function lsGet(key, def) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; }
+  catch { return def; }
 }
 
-/** Format a Date object as YYYY-MM-DD */
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 2. HELPERS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+
+/** Returns today as YYYY-MM-DD (local time) */
+function today() { return isoDate(new Date()); }
+
 function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 }
 
-/** Human-readable date from YYYY-MM-DD string */
-function formatDate(dateStr) {
-  // Parse as local date to avoid timezone shift
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(y, m-1, d).toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric' });
+function pad(n) { return String(n).padStart(2,'0'); }
+
+/** Parse YYYY-MM-DD as LOCAL date (avoids UTC shift) */
+function parseLocalDate(str) {
+  const [y,m,d] = str.split('-').map(Number);
+  return new Date(y, m-1, d);
 }
 
-/** Relative label: Today / Yesterday / date */
-function formatRelDate(dateStr) {
-  const todayStr = today();
-  if (dateStr === todayStr) return 'Today';
-  const [y, m, d]   = dateStr.split('-').map(Number);
-  const [ty, tm, td] = todayStr.split('-').map(Number);
-  const diff = (new Date(ty,tm-1,td) - new Date(y,m-1,d)) / 86400000;
+function daysBetween(a, b) {
+  return Math.round((parseLocalDate(b) - parseLocalDate(a)) / 86400000);
+}
+
+function formatDate(str) {
+  return parseLocalDate(str).toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric' });
+}
+
+function formatRelDate(str) {
+  const diff = daysBetween(str, today());
+  if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
-  return formatDate(dateStr);
+  if (diff === -1) return 'Tomorrow';
+  return formatDate(str);
 }
 
-function showToast(msg) {
+/** Get ISO week string YYYY-WW */
+function isoWeek(d = new Date()) {
+  const jan1 = new Date(d.getFullYear(), 0, 1);
+  const week = Math.ceil(((d - jan1) / 86400000 + jan1.getDay() + 1) / 7);
+  return `${d.getFullYear()}-${pad(week)}`;
+}
+
+function showToast(msg, dur = 2200) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2200);
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), dur);
 }
 
-// ══════════════════════════════════════
-// NAVIGATION
-// ══════════════════════════════════════
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 3. NAVIGATION
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 let currentPage = 'dashboard';
 
 function navigate(page) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-  const pageEl  = document.getElementById(`page-${page}`);
-  const navBtn  = document.querySelector(`.nav-btn[data-page="${page}"]`);
-  if (pageEl)  pageEl.classList.add('active');
-  if (navBtn)  navBtn.classList.add('active');
+  document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
+  const pg = document.getElementById(`page-${page}`);
+  const nb = document.querySelector(`.nav-tab[data-page="${page}"]`);
+  if (pg) pg.classList.add('active');
+  if (nb) nb.classList.add('active');
   currentPage = page;
   renderPage(page);
 }
 
+const PAGE_RENDERERS = {
+  dashboard: renderDashboard,
+  workout:   renderWorkout,
+  habits:    renderHabits,
+  analytics: renderAnalytics,
+  metrics:   renderMetrics,
+  goals:     renderGoals,
+  calendar:  renderCalendar,
+  reminders: renderReminders,
+  nofap:     renderNoFap,
+  history:   renderHistory,
+  settings:  renderSettings,
+};
+
 function renderPage(page) {
-  if (page === 'dashboard') renderDashboard();
-  if (page === 'workouts')  renderWorkouts();
-  if (page === 'habits')    renderHabits();
-  if (page === 'calendar')  renderCalendar();
-  if (page === 'reminders') renderReminders();
-  if (page === 'nofap')     renderNoFap();
-  if (page === 'history')   renderHistory();
+  if (PAGE_RENDERERS[page]) PAGE_RENDERERS[page]();
 }
 
-// ══════════════════════════════════════
-// DASHBOARD
-// ══════════════════════════════════════
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 4. DASHBOARD
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 function renderDashboard() {
   const todayStr = today();
-  const hour     = new Date().getHours();
-  const greet    = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'GOOD MORNING' : hour < 18 ? 'GOOD AFTERNOON' : 'GOOD EVENING';
+  document.getElementById('dash-greet').textContent = greet;
 
-  // Habits
-  const habits        = state.habits;
-  const completedToday = habits.filter(h => state.habitLogs[h.id]?.[todayStr]).length;
-  const pct           = habits.length ? Math.round((completedToday / habits.length) * 100) : 0;
-  const maxHabitStreak = habits.reduce((m, h) => Math.max(m, calcStreak(h.id)), 0);
+  // Habit stats
+  const habits = S.habits;
+  const doneToday = habits.filter(h => S.habitLogs[h.id]?.[todayStr]).length;
+  const pct = habits.length ? Math.round((doneToday / habits.length) * 100) : 0;
+  const maxStreak = habits.reduce((m, h) => Math.max(m, calcHabitStreak(h.id)), 0);
+
+  document.getElementById('stat-workouts').textContent  = S.workouts.length;
+  document.getElementById('stat-streak').textContent    = maxStreak;
+  document.getElementById('d-habit-bar').style.width    = pct + '%';
+  document.getElementById('d-habit-pct').textContent    = pct + '%';
+  document.getElementById('d-habit-txt').textContent    = habits.length
+    ? `${doneToday} of ${habits.length} done` : 'No habits yet';
+
+  // Discipline score
+  const score = calcDisciplineScore(todayStr);
+  document.getElementById('score-num').textContent = score;
+  document.getElementById('score-bar').style.width = score + '%';
+  document.getElementById('score-ring').style.setProperty('--pct', score);
+  document.getElementById('score-breakdown').textContent = getDisciplineBreakdown(todayStr);
 
   // NoFap
-  const nfStreak = nofapCurrentStreak();
-  const nfLongest = state.nofap?.longestStreak ?? 0;
+  const nfStr = nofapStreak();
+  const nfLong = S.nofap?.longestStreak ?? 0;
+  document.getElementById('d-nf-streak').textContent = S.nofap ? `${nfStr}d` : '—';
+  document.getElementById('d-nf-label').textContent  = S.nofap
+    ? (nfStr === 1 ? '1 day clean' : `${nfStr} days clean · tap to manage`) : 'Not started · tap to begin';
+  document.getElementById('d-nf-longest').textContent = S.nofap ? `${nfLong}d` : '—';
 
-  document.getElementById('dash-greeting').textContent        = greet;
-  document.getElementById('dash-total-workouts').textContent  = state.workouts.length;
-  document.getElementById('dash-max-streak').textContent      = maxHabitStreak;
-  document.getElementById('dash-habit-bar').style.width       = pct + '%';
-  document.getElementById('dash-habit-pct').textContent       = pct + '%';
-  document.getElementById('dash-habit-label').textContent     =
-    habits.length ? `${completedToday} of ${habits.length} habits done` : 'No habits yet';
-
-  // NoFap card
-  const nfStreakEl  = document.getElementById('dash-nofap-streak');
-  const nfLabelEl   = document.getElementById('dash-nofap-label');
-  const nfLongestEl = document.getElementById('dash-nofap-longest');
-  if (state.nofap) {
-    nfStreakEl.textContent  = `${nfStreak}d`;
-    nfLabelEl.textContent   = nfStreak === 1 ? '1 day clean · keep going' : `${nfStreak} days clean · tap to manage`;
-    nfLongestEl.textContent = `${nfLongest}d`;
+  // Body metrics summary
+  const lastMetric = S.metrics[S.metrics.length - 1];
+  const mg = document.getElementById('d-metrics');
+  if (lastMetric) {
+    mg.innerHTML = `
+      <div class="metric-card"><div class="metric-val accent">${lastMetric.weight ?? '—'}</div><div class="metric-lbl">Weight kg</div></div>
+      <div class="metric-card"><div class="metric-val blue">${lastMetric.sleep ?? '—'}</div><div class="metric-lbl">Sleep hrs</div></div>`;
   } else {
-    nfStreakEl.textContent  = '—';
-    nfLabelEl.textContent   = 'Not started · tap to begin';
-    nfLongestEl.textContent = '—';
+    mg.innerHTML = `<div class="metric-card" onclick="navigate('metrics')" style="grid-column:1/-1;cursor:pointer"><div class="mono dim" style="font-size:12px;text-align:center">No metrics yet · tap to log</div></div>`;
   }
 
-  // Today's reminders (incomplete only)
-  const todayReminders = state.reminders.filter(r => r.date === todayStr && !r.done);
-  const remEl = document.getElementById('dash-reminders');
-  if (todayReminders.length) {
-    remEl.innerHTML = todayReminders.map(r => `
-      <div class="card-sm" style="margin-bottom:8px" onclick="navigate('reminders')">
-        <div style="font-size:14px;font-weight:500">⏰ ${r.title}</div>
-        ${r.note ? `<div style="font-size:12px;color:var(--text-2);margin-top:3px">${r.note}</div>` : ''}
+  // Reminders today
+  const todayRems = S.reminders.filter(r => r.date === todayStr && !r.done);
+  const remEl = document.getElementById('d-reminders');
+  if (todayRems.length) {
+    remEl.innerHTML = todayRems.map(r => `
+      <div class="card-inset mb8 card-tap" onclick="navigate('reminders')">
+        <div style="font-size:13px;font-weight:600">⏰ ${r.title}</div>
+        ${r.note ? `<div class="mono dim mt4" style="font-size:11px">${r.note}</div>` : ''}
       </div>`).join('');
   } else {
-    remEl.innerHTML = `<div class="card-sm" style="text-align:center;color:var(--text-3);font-size:13px;padding:14px">All clear for today</div>`;
+    remEl.innerHTML = `<div class="card-inset" style="text-align:center;color:var(--text3)"><span class="mono" style="font-size:12px">All clear today</span></div>`;
   }
 
-  // Today's workout preview
-  const todayWorkout = state.workouts.find(w => w.date === todayStr);
-  const previewEl    = document.getElementById('dash-workout-preview');
-  if (state.activeWorkout) {
-    previewEl.innerHTML = `
-      <div class="active-pill" style="margin:0 0 10px"><div class="pulse"></div> Workout in progress</div>
-      <div class="card-sm">
-        <div class="row-space">
-          <div>
-            <div style="font-weight:600;font-size:15px">${state.activeWorkout.name}</div>
-            <div style="font-size:12px;color:var(--text-2);margin-top:2px">${state.activeWorkout.exercises.length} exercise(s)</div>
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="navigate('workouts')">Continue →</button>
+  // Today's workout
+  const todayWk = S.workouts.find(w => w.date === todayStr);
+  const wkEl = document.getElementById('d-workout');
+  if (S.activeWk) {
+    wkEl.innerHTML = `
+      <div class="pill pill-accent mb8"><div class="dot-pulse"></div> In Progress</div>
+      <div class="card-inset row sb">
+        <div><div style="font-weight:700;font-size:14px">${S.activeWk.name}</div><div class="mono dim mt4" style="font-size:11px">${S.activeWk.exercises.length} exercise(s)</div></div>
+        <button class="btn btn-accent btn-sm" onclick="navigate('workout')">Continue →</button>
+      </div>`;
+  } else if (todayWk) {
+    wkEl.innerHTML = `<div class="card-inset"><div style="font-weight:700">✓ ${todayWk.name}</div><div class="mono dim mt4" style="font-size:11px">${todayWk.exercises.length} exercises · done today</div></div>`;
+  } else {
+    wkEl.innerHTML = `
+      <div class="card-inset" style="text-align:center;padding:20px">
+        <div style="font-size:22px;margin-bottom:8px">🏋️</div>
+        <div class="mono dim" style="font-size:12px;margin-bottom:12px">No workout today</div>
+        <button class="btn btn-accent btn-sm" onclick="navigate('workout');openModal('modal-workout')">Start Workout</button>
+      </div>`;
+  }
+}
+
+// ── Discipline Score ─────────────────────────────────
+
+function calcDisciplineScore(dateStr) {
+  let score = 0;
+  // Workout done: +30
+  if (S.workouts.find(w => w.date === dateStr)) score += 30;
+  // Habits: up to 30 points
+  const habits = S.habits;
+  if (habits.length) {
+    const done = habits.filter(h => S.habitLogs[h.id]?.[dateStr]).length;
+    score += Math.round((done / habits.length) * 30);
+  }
+  // NoFap active: +20
+  if (S.nofap?.startDate && nofapStreak() > 0) score += 20;
+  // Reminders: completed today: +10
+  const remsDone = S.reminders.filter(r => r.date === dateStr && r.done).length;
+  const remsTotal = S.reminders.filter(r => r.date === dateStr).length;
+  if (remsTotal) score += Math.round((remsDone / remsTotal) * 10);
+  else score += 10; // no reminders = no penalty
+  // Body metric logged today: +10
+  if (S.metrics.find(m => m.date === dateStr)) score += 10;
+  return Math.min(100, score);
+}
+
+function getDisciplineBreakdown(dateStr) {
+  const parts = [];
+  if (S.workouts.find(w => w.date === dateStr)) parts.push('workout +30');
+  const h = S.habits;
+  if (h.length) {
+    const d = h.filter(x => S.habitLogs[x.id]?.[dateStr]).length;
+    parts.push(`habits ${d}/${h.length}`);
+  }
+  if (S.nofap?.startDate) parts.push(`nofap ${nofapStreak()}d`);
+  return parts.join(' · ') || 'Start your day';
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 5. WORKOUTS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderWorkout() {
+  const el = document.getElementById('workout-content');
+  el.innerHTML = '';
+  if (S.activeWk) {
+    renderActiveWorkout(el);
+  } else {
+    el.innerHTML = `
+      <div style="padding:0 14px 14px">
+        <button class="btn btn-accent btn-full" onclick="openModal('modal-workout')">＋ Start New Workout</button>
+      </div>`;
+  }
+}
+
+function renderActiveWorkout(el) {
+  const w = S.activeWk;
+  const exHTML = w.exercises.map((ex, ei) => `
+    <div class="ex-card" id="ex${ei}">
+      <div class="row sb mb8">
+        <div>
+          <div style="font-size:14px;font-weight:700">${ex.name}</div>
+          <div class="mono dim" style="font-size:10px">${ex.muscle.toUpperCase()}</div>
         </div>
-      </div>`;
-  } else if (todayWorkout) {
-    previewEl.innerHTML = `
-      <div class="card-sm">
-        <div style="font-weight:600;font-size:15px;margin-bottom:4px">✓ ${todayWorkout.name}</div>
-        <div style="font-size:12px;color:var(--text-2)">${todayWorkout.exercises.length} exercises · Completed today</div>
-      </div>`;
-  } else {
-    previewEl.innerHTML = `
-      <div class="card-sm" style="text-align:center;padding:24px">
-        <div style="font-size:24px;margin-bottom:8px">🏋️</div>
-        <div style="font-size:14px;color:var(--text-2);margin-bottom:14px">No workout logged today</div>
-        <button class="btn btn-primary btn-sm" onclick="navigate('workouts');openNewWorkoutModal()">Start Workout</button>
-      </div>`;
-  }
-}
-
-// ══════════════════════════════════════
-// WORKOUTS
-// ══════════════════════════════════════
-
-function renderWorkouts() {
-  const container = document.getElementById('workouts-list');
-  container.innerHTML = '';
-  if (state.activeWorkout) {
-    renderActiveWorkout(container);
-  } else {
-    container.innerHTML = `
-      <div style="padding:0 16px 16px">
-        <button class="btn btn-primary btn-full" onclick="openNewWorkoutModal()">＋ Start New Workout</button>
-      </div>`;
-  }
-}
-
-function renderActiveWorkout(container) {
-  const w = state.activeWorkout;
-
-  const exerciseHTML = w.exercises.map((ex, ei) => `
-    <div class="exercise-item" id="ex-${ei}">
-      <div class="exercise-name-row">
-        <div class="exercise-title">${ex.name}</div>
         <button class="btn btn-ghost btn-sm" onclick="removeExercise(${ei})">✕</button>
       </div>
-      <div class="sets-list" id="sets-${ei}">
-        ${ex.sets.map((s, si) => `
+      <div id="sets${ei}">
+        ${ex.sets.map((s,si) => `
           <div class="set-row">
-            <span class="set-label">S${si+1}</span>
-            <input class="set-input" type="number" placeholder="kg"   value="${s.weight||''}" onchange="updateSet(${ei},${si},'weight',this.value)" inputmode="decimal">
-            <input class="set-input" type="number" placeholder="reps" value="${s.reps||''}"   onchange="updateSet(${ei},${si},'reps',this.value)"   inputmode="numeric">
-            <button class="set-check ${s.done?'done':''}" onclick="toggleSet(${ei},${si})">✓</button>
+            <span class="set-lbl">S${si+1}</span>
+            <input class="set-inp" type="number" placeholder="kg"   value="${s.weight||''}" onchange="setVal(${ei},${si},'weight',this.value)" inputmode="decimal">
+            <input class="set-inp" type="number" placeholder="reps" value="${s.reps||''}"   onchange="setVal(${ei},${si},'reps',this.value)"   inputmode="numeric">
+            <button class="set-done ${s.done?'checked':''}" onclick="toggleSetDone(${ei},${si})">✓</button>
           </div>`).join('')}
       </div>
-      <div style="display:flex;gap:8px;margin-top:10px">
-        <button class="btn btn-secondary btn-sm" onclick="addSet(${ei})">＋ Set</button>
-        <button class="btn btn-ghost btn-sm"     onclick="removeLastSet(${ei})">− Set</button>
+      <div class="row gap8 mt8">
+        <button class="btn btn-ghost btn-sm" onclick="addSet(${ei})">＋ Set</button>
+        <button class="btn btn-ghost btn-sm" onclick="rmSet(${ei})">− Set</button>
       </div>
     </div>`).join('');
 
-  container.innerHTML = `
-    <div class="active-pill"><div class="pulse"></div> Active Workout</div>
-    <div class="card" style="margin-bottom:12px">
-      <div class="row-space" style="margin-bottom:2px">
-        <div style="font-size:18px;font-weight:700">${w.name}</div>
-        <div style="font-size:12px;color:var(--text-2)">${w.exercises.length} exercises</div>
-      </div>
-      <div style="font-size:12px;color:var(--text-3)">
-        Started ${new Date(w.startTime).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+  el.innerHTML = `
+    <div style="padding:0 14px">
+      <div class="pill pill-accent mb8"><div class="dot-pulse"></div> ${w.name}</div>
+      <div class="card-inset mb12 row sb">
+        <div>
+          <div style="font-weight:700">${w.name}</div>
+          <div class="mono dim" style="font-size:11px">Started ${new Date(w.startTime).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</div>
+        </div>
+        <div class="mono dim" style="font-size:11px">${w.exercises.length} exs</div>
       </div>
     </div>
-    <div style="padding:0 16px">${exerciseHTML}</div>
-    <div style="padding:0 16px">
-      <button class="btn btn-secondary btn-full mt-8" onclick="openAddExerciseModal()" style="margin-bottom:10px">＋ Add Exercise</button>
-      <button class="btn btn-primary btn-full" onclick="finishWorkout()">Finish Workout</button>
-      <button class="btn btn-ghost btn-full btn-sm" onclick="discardWorkout()" style="margin-top:8px;color:var(--text-3)">Discard</button>
+    <div style="padding:0 14px">${exHTML}</div>
+    <div style="padding:0 14px mt8">
+      <button class="btn btn-ghost btn-full mb8" onclick="openModal('modal-exercise')">＋ Add Exercise</button>
+      <button class="btn btn-accent btn-full mb8" onclick="finishWorkout()">Finish Workout</button>
+      <button class="btn btn-danger btn-full btn-sm" onclick="discardWorkout()">Discard</button>
     </div>`;
 }
 
-function openNewWorkoutModal() {
-  document.getElementById('new-workout-name').value = '';
-  openModal('modal-new-workout');
-}
-
 function createWorkout() {
-  const name = document.getElementById('new-workout-name').value.trim() || 'Workout';
-  state.activeWorkout = { id: uid(), name, date: today(), startTime: Date.now(), exercises: [] };
-  closeModal('modal-new-workout');
-  navigate('workouts');
-  showToast('Workout started!');
-}
-
-function openAddExerciseModal() {
-  document.getElementById('ex-name-input').value   = '';
-  document.getElementById('ex-sets-input').value   = '3';
-  document.getElementById('ex-reps-input').value   = '10';
-  document.getElementById('ex-weight-input').value = '';
-  openModal('modal-add-exercise');
+  const name = document.getElementById('wk-name').value.trim() || 'Workout';
+  S.activeWk = { id: uid(), name, date: today(), startTime: Date.now(), exercises: [] };
+  closeModal('modal-workout');
+  renderWorkout();
+  showToast('Workout started 💪');
 }
 
 function addExercise() {
-  const name = document.getElementById('ex-name-input').value.trim();
+  const name   = document.getElementById('ex-name').value.trim();
   if (!name) { showToast('Enter exercise name'); return; }
-  const numSets     = parseInt(document.getElementById('ex-sets-input').value) || 3;
-  const defaultReps = document.getElementById('ex-reps-input').value;
-  const defaultWt   = document.getElementById('ex-weight-input').value;
-  const sets        = Array.from({length: numSets}, () => ({ reps: defaultReps, weight: defaultWt, done: false }));
-  state.activeWorkout.exercises.push({ name, sets });
-  closeModal('modal-add-exercise');
-  renderWorkouts();
+  const muscle = document.getElementById('ex-muscle').value;
+  const sets   = parseInt(document.getElementById('ex-sets').value) || 3;
+  const reps   = document.getElementById('ex-reps').value;
+  const weight = document.getElementById('ex-weight').value;
+  S.activeWk.exercises.push({
+    name, muscle,
+    sets: Array.from({length:sets}, () => ({reps, weight, done: false}))
+  });
+  closeModal('modal-exercise');
+  renderWorkout();
   showToast(`${name} added`);
 }
 
-function removeExercise(idx) {
-  state.activeWorkout.exercises.splice(idx, 1);
-  renderWorkouts();
+function removeExercise(i) { S.activeWk.exercises.splice(i,1); renderWorkout(); }
+function addSet(i) {
+  const ex = S.activeWk.exercises[i]; const last = ex.sets[ex.sets.length-1]||{};
+  ex.sets.push({reps:last.reps||'', weight:last.weight||'', done:false});
+  renderWorkout();
 }
-
-function addSet(exIdx) {
-  const ex   = state.activeWorkout.exercises[exIdx];
-  const last = ex.sets[ex.sets.length - 1] || {};
-  ex.sets.push({ reps: last.reps || '', weight: last.weight || '', done: false });
-  renderWorkouts();
-}
-
-function removeLastSet(exIdx) {
-  const ex = state.activeWorkout.exercises[exIdx];
-  if (ex.sets.length > 1) { ex.sets.pop(); renderWorkouts(); }
-}
-
-function updateSet(exIdx, setIdx, field, val) {
-  state.activeWorkout.exercises[exIdx].sets[setIdx][field] = val;
-}
-
-function toggleSet(exIdx, setIdx) {
-  const s = state.activeWorkout.exercises[exIdx].sets[setIdx];
-  s.done  = !s.done;
-  const btn = document.querySelectorAll(`#ex-${exIdx} .set-check`)[setIdx];
-  if (btn) btn.classList.toggle('done', s.done);
+function rmSet(i) { const ex = S.activeWk.exercises[i]; if(ex.sets.length>1){ex.sets.pop();renderWorkout();} }
+function setVal(ei, si, field, val) { S.activeWk.exercises[ei].sets[si][field] = val; }
+function toggleSetDone(ei, si) {
+  const s = S.activeWk.exercises[ei].sets[si]; s.done = !s.done;
+  const btn = document.querySelectorAll(`#ex${ei} .set-done`)[si];
+  if (btn) btn.classList.toggle('checked', s.done);
 }
 
 function finishWorkout() {
-  if (!state.activeWorkout.exercises.length) { showToast('Add at least one exercise'); return; }
-  state.workouts.unshift({ ...state.activeWorkout, endTime: Date.now() });
-  save('workouts');
-  state.activeWorkout = null;
-  showToast('Workout saved! 🎉');
-  renderWorkouts();
+  if (!S.activeWk.exercises.length) { showToast('Add at least one exercise'); return; }
+  S.workouts.unshift({...S.activeWk, endTime: Date.now()});
+  persist('workouts');
+  S.activeWk = null;
+  renderWorkout();
   renderDashboard();
+  showToast('Workout saved! 🎉');
 }
-
 function discardWorkout() {
-  if (!confirm('Discard this workout?')) return;
-  state.activeWorkout = null;
-  renderWorkouts();
+  if (!confirm('Discard workout?')) return;
+  S.activeWk = null; renderWorkout();
 }
 
-// ══════════════════════════════════════
-// HABITS
-// ══════════════════════════════════════
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 6. HABITS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-/** Current consecutive streak (counting from today backwards) */
-function calcStreak(habitId) {
-  const logs = state.habitLogs[habitId] || {};
-  let streak = 0;
-  const d = new Date();
+function calcHabitStreak(id) {
+  const logs = S.habitLogs[id] || {};
+  const d = new Date(); let streak = 0;
   while (true) {
-    const key = isoDate(d);
-    if (logs[key]) { streak++; d.setDate(d.getDate() - 1); }
-    else break;
+    const k = isoDate(d);
+    if (logs[k]) { streak++; d.setDate(d.getDate()-1); } else break;
   }
   return streak;
 }
 
-/** All-time longest streak */
-function calcLongestStreak(habitId) {
-  const logs  = state.habitLogs[habitId] || {};
+function calcLongestHabitStreak(id) {
+  const logs  = S.habitLogs[id] || {};
   const dates = Object.keys(logs).filter(k => logs[k]).sort();
-  let longest = 0, current = 0, prev = null;
+  let longest=0, cur=0, prev=null;
   for (const d of dates) {
-    if (prev) {
-      const [py,pm,pd] = prev.split('-').map(Number);
-      const [cy,cm,cd] = d.split('-').map(Number);
-      const diff = (new Date(cy,cm-1,cd) - new Date(py,pm-1,pd)) / 86400000;
-      current = diff === 1 ? current + 1 : 1;
-    } else { current = 1; }
-    longest = Math.max(longest, current);
-    prev = d;
+    cur = prev && daysBetween(prev,d)===1 ? cur+1 : 1;
+    longest = Math.max(longest, cur); prev = d;
   }
   return longest;
 }
 
-function renderHabits() {
-  const todayStr = today();
-  const container = document.getElementById('habits-list');
-  container.innerHTML = '';
+/** Hard mode: if any day was missed, streak resets at last miss */
+function calcHardStreak(id) {
+  const logs = S.habitLogs[id] || {};
+  const d = new Date(); let streak = 0;
+  while (true) {
+    const k = isoDate(d);
+    if (logs[k]) { streak++; d.setDate(d.getDate()-1); }
+    else { break; }
+  }
+  return streak;
+}
 
-  if (!state.habits.length) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">🎯</div><p>Add your first habit below</p></div>`;
+function renderHabits() {
+  const el = document.getElementById('habits-content');
+  el.innerHTML = '';
+  if (!S.habits.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">🎯</div><p>Add your first habit above</p></div>`;
     return;
   }
+  S.habits.forEach(h => {
+    const done    = !!S.habitLogs[h.id]?.[today()];
+    const streak  = S.settings.hardMode ? calcHardStreak(h.id) : calcHabitStreak(h.id);
+    const longest = calcLongestHabitStreak(h.id);
 
-  state.habits.forEach(h => {
-    const done    = !!state.habitLogs[h.id]?.[todayStr];
-    const streak  = calcStreak(h.id);
-    const longest = calcLongestStreak(h.id);
-
-    const el = document.createElement('div');
-    el.className = `habit-item ${done ? 'completed' : ''}`;
-    el.innerHTML = `
-      <div class="habit-check-circle">${done ? '✓' : ''}</div>
-      <div class="habit-info">
-        <div class="habit-name">${h.name}</div>
-        <div class="habit-streak">Longest: ${longest} day${longest !== 1 ? 's' : ''}</div>
+    const row = document.createElement('div');
+    row.className = `habit-row ${done ? 'done' : ''}`;
+    row.innerHTML = `
+      <div class="hcheck">${done ? '✓' : ''}</div>
+      <div class="flex1">
+        <div style="font-size:14px;font-weight:600">${h.name}</div>
+        <div class="mono dim" style="font-size:11px;margin-top:2px">Best: ${longest}d</div>
       </div>
-      <div class="habit-meta">
-        <div class="streak-badge">🔥 ${streak}</div>
-      </div>`;
-
-    el.addEventListener('click', () => toggleHabit(h.id));
+      <div class="pill ${done ? 'pill-green' : 'pill-accent'}" style="font-size:11px">🔥 ${streak}</div>`;
+    row.addEventListener('click', () => toggleHabit(h.id));
 
     // Long press → delete
-    let pressTimer;
-    el.addEventListener('pointerdown', () => { pressTimer = setTimeout(() => showDeleteHabit(h.id, h.name), 600); });
-    el.addEventListener('pointerup',   () => clearTimeout(pressTimer));
-    el.addEventListener('pointercancel', () => clearTimeout(pressTimer));
-
-    container.appendChild(el);
+    let timer;
+    row.addEventListener('pointerdown', () => { timer = setTimeout(() => deleteHabit(h.id, h.name), 650); });
+    row.addEventListener('pointerup',   () => clearTimeout(timer));
+    row.addEventListener('pointercancel', () => clearTimeout(timer));
+    el.appendChild(row);
   });
 }
 
-function toggleHabit(habitId) {
-  const todayStr = today();
-  if (!state.habitLogs[habitId]) state.habitLogs[habitId] = {};
-  const done = state.habitLogs[habitId][todayStr];
-  state.habitLogs[habitId][todayStr] = !done;
-  save('habitLogs');
-  renderHabits();
-  renderDashboard();
-  showToast(done ? 'Unmarked' : '✓ Nice work!');
-}
-
-function showDeleteHabit(id, name) {
-  if (!confirm(`Delete habit "${name}"?`)) return;
-  state.habits = state.habits.filter(h => h.id !== id);
-  delete state.habitLogs[id];
-  save('habits');
-  save('habitLogs');
-  renderHabits();
-  renderDashboard();
-  showToast('Habit deleted');
-}
-
-function openAddHabitModal() {
-  document.getElementById('habit-name-input').value = '';
-  openModal('modal-add-habit');
+function toggleHabit(id) {
+  const t = today();
+  if (!S.habitLogs[id]) S.habitLogs[id] = {};
+  const was = S.habitLogs[id][t];
+  S.habitLogs[id][t] = !was;
+  persist('habitLogs');
+  renderHabits(); renderDashboard();
+  showToast(was ? 'Unmarked' : '✓ Habit done!');
 }
 
 function addHabit() {
-  const name = document.getElementById('habit-name-input').value.trim();
+  const name = document.getElementById('hab-name').value.trim();
   if (!name) { showToast('Enter habit name'); return; }
-  if (state.habits.find(h => h.name.toLowerCase() === name.toLowerCase())) { showToast('Habit already exists'); return; }
-  state.habits.push({ id: uid(), name, created: today() });
-  save('habits');
-  closeModal('modal-add-habit');
-  renderHabits();
-  renderDashboard();
+  if (S.habits.find(h => h.name.toLowerCase() === name.toLowerCase())) { showToast('Already exists'); return; }
+  S.habits.push({ id: uid(), name });
+  persist('habits');
+  closeModal('modal-habit');
+  renderHabits(); renderDashboard();
   showToast(`"${name}" added`);
 }
 
-// ══════════════════════════════════════
-// CALENDAR
-// ══════════════════════════════════════
-
-/** Shift calendar by n months */
-function calShift(n) {
-  calMonth += n;
-  if (calMonth > 11) { calMonth = 0;  calYear++; }
-  if (calMonth < 0)  { calMonth = 11; calYear--; }
-  renderCalendar();
+function deleteHabit(id, name) {
+  if (!confirm(`Delete "${name}"?`)) return;
+  S.habits = S.habits.filter(h => h.id !== id);
+  delete S.habitLogs[id];
+  persist('habits'); persist('habitLogs');
+  renderHabits(); renderDashboard();
+  showToast('Habit deleted');
 }
 
-function renderCalendar() {
-  const todayStr = today();
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 7. REMINDERS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-  // Title
-  document.getElementById('cal-title').textContent =
-    new Date(calYear, calMonth, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+let remFilter = 'today';
 
-  // Build lookup maps for this month for speed
-  const workoutDates  = new Set(state.workouts.map(w => w.date));
-  const relapseDates  = new Set((state.nofap?.relapses ?? []));
-  const reminderDates = new Set(state.reminders.map(r => r.date));
-  // habitDates: any day where at least one habit is logged
-  const habitDates = new Set();
-  Object.values(state.habitLogs).forEach(log => {
-    Object.keys(log).filter(d => log[d]).forEach(d => habitDates.add(d));
-  });
-
-  // Grid
-  const firstDow = new Date(calYear, calMonth, 1).getDay(); // 0=Sun
-  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-  const grid = document.getElementById('cal-grid');
-  grid.innerHTML = '';
-
-  // Empty leading cells
-  for (let i = 0; i < firstDow; i++) {
-    const empty = document.createElement('div');
-    empty.className = 'cal-cell empty';
-    grid.appendChild(empty);
-  }
-
-  // Day cells
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-    const isToday = dateStr === todayStr;
-
-    const hasWorkout  = workoutDates.has(dateStr);
-    const hasHabit    = habitDates.has(dateStr);
-    const hasReminder = reminderDates.has(dateStr);
-    const hasRelapse  = relapseDates.has(dateStr);
-    const hasData     = hasWorkout || hasHabit || hasReminder || hasRelapse;
-
-    const cell = document.createElement('div');
-    cell.className = `cal-cell ${isToday ? 'is-today' : ''} ${hasData ? 'has-data' : ''}`;
-
-    // Dots
-    const dots = [
-      hasWorkout  ? `<span class="cal-dot dot-workout"></span>`  : '',
-      hasHabit    ? `<span class="cal-dot dot-habit"></span>`    : '',
-      hasReminder ? `<span class="cal-dot dot-reminder"></span>` : '',
-      hasRelapse  ? `<span class="cal-dot dot-relapse"></span>`  : '',
-    ].join('');
-
-    cell.innerHTML = `
-      <span class="cal-num">${d}</span>
-      <div class="cal-dots">${dots}</div>`;
-
-    cell.addEventListener('click', () => openCalDayModal(dateStr));
-    grid.appendChild(cell);
-  }
-}
-
-/** Show day detail modal */
-function openCalDayModal(dateStr) {
-  document.getElementById('cal-day-title').textContent = formatDate(dateStr);
-
-  const workout   = state.workouts.find(w => w.date === dateStr);
-  const reminders = state.reminders.filter(r => r.date === dateStr);
-  const isRelapse = (state.nofap?.relapses ?? []).includes(dateStr);
-
-  // Habits completed on this day
-  const completedHabits = state.habits.filter(h => state.habitLogs[h.id]?.[dateStr]);
-
-  let html = '';
-
-  // Workout section
-  html += `<div class="cal-section">
-    <div class="cal-section-title">🏋️ Workout</div>`;
-  if (workout) {
-    const exList = workout.exercises.map(e => `${e.name} (${e.sets.length} sets)`).join(', ');
-    html += `<div class="cal-section-item"><strong>${workout.name}</strong><br><span style="font-size:12px;color:var(--text-3)">${exList}</span></div>`;
-  } else {
-    html += `<div class="cal-section-none">No workout</div>`;
-  }
-  html += `</div>`;
-
-  // Habits section
-  html += `<div class="cal-section">
-    <div class="cal-section-title">◎ Habits (${completedHabits.length}/${state.habits.length})</div>`;
-  if (completedHabits.length) {
-    html += completedHabits.map(h => `<div class="cal-section-item">✓ ${h.name}</div>`).join('');
-  } else {
-    html += `<div class="cal-section-none">None completed</div>`;
-  }
-  html += `</div>`;
-
-  // Reminders section
-  html += `<div class="cal-section">
-    <div class="cal-section-title">⏰ Reminders</div>`;
-  if (reminders.length) {
-    html += reminders.map(r => `<div class="cal-section-item">${r.done ? '✓ ' : ''}${r.title}${r.note ? ` — <span style="color:var(--text-3)">${r.note}</span>` : ''}</div>`).join('');
-  } else {
-    html += `<div class="cal-section-none">None</div>`;
-  }
-  html += `</div>`;
-
-  // NoFap section
-  if (state.nofap) {
-    html += `<div class="cal-section">
-      <div class="cal-section-title">💪 NoFap</div>
-      <div class="cal-section-item">${isRelapse ? '⚠️ Relapse logged' : '✓ Clean day'}</div>
-    </div>`;
-  }
-
-  document.getElementById('cal-day-body').innerHTML = html;
-  openModal('modal-cal-day');
-}
-
-// ══════════════════════════════════════
-// REMINDERS
-// ══════════════════════════════════════
-
-function setReminderFilter(filter) {
-  reminderFilter = filter;
-  document.querySelectorAll('#reminder-tabs .tab').forEach(t => {
-    t.classList.toggle('active', t.dataset.filter === filter);
-  });
+function setRemFilter(f) {
+  remFilter = f;
+  document.querySelectorAll('#rem-tabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.f === f));
   renderReminders();
 }
 
 function renderReminders() {
-  const todayStr  = today();
-  const container = document.getElementById('reminders-list');
-  container.innerHTML = '';
+  const el = document.getElementById('reminders-content');
+  el.innerHTML = '';
+  const t = today();
+  let items = S.reminders.slice();
+  if (remFilter === 'today')    items = items.filter(r => r.date === t);
+  else if (remFilter === 'upcoming') items = items.filter(r => r.date > t && !r.done);
+  else if (remFilter === 'done')     items = items.filter(r => r.done);
+  items.sort((a,b) => a.date.localeCompare(b.date));
 
-  // Filter reminders
-  let filtered = state.reminders.slice();
-  if (reminderFilter === 'today') {
-    filtered = filtered.filter(r => r.date === todayStr);
-  } else if (reminderFilter === 'upcoming') {
-    filtered = filtered.filter(r => r.date > todayStr && !r.done);
-  } else if (reminderFilter === 'done') {
-    filtered = filtered.filter(r => r.done);
+  if (!items.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">📭</div><p>No ${remFilter} reminders</p></div>`; return;
   }
-  // 'all' → no filter
-
-  // Sort by date
-  filtered.sort((a, b) => a.date.localeCompare(b.date));
-
-  if (!filtered.length) {
-    const labels = { today:'today', upcoming:'upcoming', done:'completed', all:'' };
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">📭</div><p>No ${labels[reminderFilter]} reminders</p></div>`;
-    return;
-  }
-
-  filtered.forEach(r => {
-    const el = document.createElement('div');
-    el.className = `reminder-item ${r.done ? 'done' : ''}`;
-    const isPast = r.date < todayStr && !r.done;
-    el.innerHTML = `
-      <div class="reminder-check" onclick="toggleReminder('${r.id}')">✓</div>
-      <div class="reminder-body">
-        <div class="reminder-title">${r.title}</div>
-        <div class="reminder-meta">
-          ${isPast ? `<span style="color:var(--red)">Overdue · </span>` : ''}${formatRelDate(r.date)}
-          ${r.note ? ` · ${r.note}` : ''}
+  items.forEach(r => {
+    const past = r.date < t && !r.done;
+    const row = document.createElement('div');
+    row.className = `rem-row ${r.done?'done':''}`;
+    row.innerHTML = `
+      <div class="rem-check" onclick="toggleReminder('${r.id}')">✓</div>
+      <div class="flex1">
+        <div style="font-size:14px;font-weight:600">${r.title}</div>
+        <div class="mono dim" style="font-size:11px;margin-top:3px">
+          ${past?'<span style="color:var(--red)">Overdue · </span>':''}${formatRelDate(r.date)}${r.note?' · '+r.note:''}
         </div>
       </div>
-      <div class="reminder-actions">
-        <button class="btn btn-ghost btn-sm btn-icon" style="font-size:14px" onclick="openEditReminderModal('${r.id}')">✎</button>
-        <button class="btn btn-ghost btn-sm btn-icon" style="font-size:14px;color:var(--red)" onclick="deleteReminder('${r.id}')">✕</button>
+      <div class="row gap4">
+        <button class="btn btn-ghost btn-sm btn-icon" style="font-size:13px" onclick="editReminder('${r.id}')">✎</button>
+        <button class="btn btn-ghost btn-sm btn-icon" style="font-size:13px;color:var(--red)" onclick="deleteReminder('${r.id}')">✕</button>
       </div>`;
-    container.appendChild(el);
+    el.appendChild(row);
   });
 }
 
-function openAddReminderModal() {
-  document.getElementById('reminder-modal-title').textContent = 'New Reminder';
-  document.getElementById('reminder-edit-id').value           = '';
-  document.getElementById('reminder-title-input').value       = '';
-  document.getElementById('reminder-date-input').value        = today();
-  document.getElementById('reminder-note-input').value        = '';
+function openAddReminder() {
+  document.getElementById('rem-modal-title').textContent = 'New Reminder';
+  document.getElementById('rem-edit-id').value  = '';
+  document.getElementById('rem-title').value    = '';
+  document.getElementById('rem-date').value     = today();
+  document.getElementById('rem-note').value     = '';
   openModal('modal-reminder');
 }
 
-function openEditReminderModal(id) {
-  const r = state.reminders.find(r => r.id === id);
-  if (!r) return;
-  document.getElementById('reminder-modal-title').textContent = 'Edit Reminder';
-  document.getElementById('reminder-edit-id').value           = id;
-  document.getElementById('reminder-title-input').value       = r.title;
-  document.getElementById('reminder-date-input').value        = r.date;
-  document.getElementById('reminder-note-input').value        = r.note || '';
+function editReminder(id) {
+  const r = S.reminders.find(x => x.id === id); if (!r) return;
+  document.getElementById('rem-modal-title').textContent = 'Edit Reminder';
+  document.getElementById('rem-edit-id').value = id;
+  document.getElementById('rem-title').value   = r.title;
+  document.getElementById('rem-date').value    = r.date;
+  document.getElementById('rem-note').value    = r.note || '';
   openModal('modal-reminder');
 }
 
 function saveReminder() {
-  const title = document.getElementById('reminder-title-input').value.trim();
-  const date  = document.getElementById('reminder-date-input').value;
-  const note  = document.getElementById('reminder-note-input').value.trim();
-  if (!title) { showToast('Enter a title'); return; }
+  const title = document.getElementById('rem-title').value.trim();
+  const date  = document.getElementById('rem-date').value;
+  const note  = document.getElementById('rem-note').value.trim();
+  if (!title) { showToast('Enter title'); return; }
   if (!date)  { showToast('Pick a date'); return; }
-
-  const editId = document.getElementById('reminder-edit-id').value;
-  if (editId) {
-    // Edit existing
-    const r = state.reminders.find(r => r.id === editId);
-    if (r) { r.title = title; r.date = date; r.note = note; }
-    showToast('Reminder updated');
+  const eid = document.getElementById('rem-edit-id').value;
+  if (eid) {
+    const r = S.reminders.find(x => x.id === eid);
+    if (r) { r.title=title; r.date=date; r.note=note; }
+    showToast('Updated');
   } else {
-    // Add new
-    state.reminders.push({ id: uid(), title, date, note, done: false });
+    S.reminders.push({ id: uid(), title, date, note, done: false });
     showToast('Reminder added');
   }
-  save('reminders');
+  persist('reminders');
   closeModal('modal-reminder');
-  renderReminders();
-  renderDashboard();
+  renderReminders(); renderDashboard();
 }
 
 function toggleReminder(id) {
-  const r = state.reminders.find(r => r.id === id);
-  if (!r) return;
-  r.done = !r.done;
-  save('reminders');
-  renderReminders();
-  renderDashboard();
-  showToast(r.done ? '✓ Done!' : 'Marked incomplete');
+  const r = S.reminders.find(x => x.id === id); if (!r) return;
+  r.done = !r.done; persist('reminders');
+  renderReminders(); renderDashboard();
+  showToast(r.done ? '✓ Done!' : 'Marked open');
 }
-
 function deleteReminder(id) {
-  state.reminders = state.reminders.filter(r => r.id !== id);
-  save('reminders');
-  renderReminders();
-  renderDashboard();
-  showToast('Reminder deleted');
+  S.reminders = S.reminders.filter(x => x.id !== id); persist('reminders');
+  renderReminders(); renderDashboard(); showToast('Deleted');
 }
 
-// ══════════════════════════════════════
-// NOFAP
-// ══════════════════════════════════════
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 8. CALENDAR
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-/** Days since startDate (counting today) */
-function nofapCurrentStreak() {
-  if (!state.nofap?.startDate) return 0;
-  const [sy,sm,sd] = state.nofap.startDate.split('-').map(Number);
-  const [ty,tm,td] = today().split('-').map(Number);
-  const diff = Math.floor((new Date(ty,tm-1,td) - new Date(sy,sm-1,sd)) / 86400000);
-  return Math.max(0, diff + 1); // inclusive
+let calY = new Date().getFullYear(), calM = new Date().getMonth();
+
+function calShift(n) {
+  calM += n;
+  if (calM > 11) { calM=0; calY++; } else if (calM < 0) { calM=11; calY--; }
+  renderCalendar();
+}
+
+function renderCalendar() {
+  document.getElementById('cal-title').textContent =
+    new Date(calY, calM, 1).toLocaleDateString('en-US', {month:'long', year:'numeric'});
+
+  // Build lookup sets for fast access
+  const wkDates  = new Set(S.workouts.map(w => w.date));
+  const relDates = new Set(S.nofap?.relapses ?? []);
+  const remDates = new Set(S.reminders.map(r => r.date));
+  const habDates = new Set();
+  Object.values(S.habitLogs).forEach(log => Object.keys(log).filter(d => log[d]).forEach(d => habDates.add(d)));
+
+  const todayStr = today();
+  const firstDow = new Date(calY, calM, 1).getDay();
+  const daysInMonth = new Date(calY, calM+1, 0).getDate();
+  const grid = document.getElementById('cal-grid');
+  grid.innerHTML = '';
+
+  // Leading empty cells
+  for (let i=0; i<firstDow; i++) {
+    const e = document.createElement('div'); e.className='cal-cell empty'; grid.appendChild(e);
+  }
+
+  for (let d=1; d<=daysInMonth; d++) {
+    const ds = `${calY}-${pad(calM+1)}-${pad(d)}`;
+    const isToday = ds === todayStr;
+    const hasWk   = wkDates.has(ds);
+    const hasHab  = habDates.has(ds);
+    const hasRem  = remDates.has(ds);
+    const hasRel  = relDates.has(ds);
+    const hasAny  = hasWk || hasHab || hasRem || hasRel;
+
+    const cell = document.createElement('div');
+    cell.className = `cal-cell ${isToday?'today':''} ${hasAny?'has-data':''}`;
+    cell.innerHTML = `
+      <span class="cal-num">${d}</span>
+      <div class="cal-dots">
+        ${hasWk  ? '<span class="cdot cdot-a"></span>' : ''}
+        ${hasHab ? '<span class="cdot cdot-g"></span>' : ''}
+        ${hasRem ? '<span class="cdot cdot-b"></span>' : ''}
+        ${hasRel ? '<span class="cdot cdot-r"></span>' : ''}
+      </div>`;
+    cell.addEventListener('click', () => openCalModal(ds));
+    grid.appendChild(cell);
+  }
+}
+
+function openCalModal(dateStr) {
+  document.getElementById('cal-modal-title').textContent = formatDate(dateStr);
+  const wk   = S.workouts.find(w => w.date === dateStr);
+  const rems = S.reminders.filter(r => r.date === dateStr);
+  const isRel = (S.nofap?.relapses ?? []).includes(dateStr);
+  const doneHabits = S.habits.filter(h => S.habitLogs[h.id]?.[dateStr]);
+  const score = calcDisciplineScore(dateStr);
+
+  let html = `<div class="mono dim" style="font-size:12px;margin-bottom:14px">Discipline Score: <span class="accent">${score}</span></div>`;
+
+  // Workout
+  html += `<div style="margin-bottom:14px"><div class="mono dimmer" style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">🏋️ Workout</div>`;
+  if (wk) {
+    const exList = wk.exercises.map(e=>`${e.name}`).join(', ');
+    const dur = wk.endTime ? `${Math.round((wk.endTime-wk.startTime)/60000)}min` : '';
+    html += `<div style="font-size:13px;font-weight:600">${wk.name} ${dur?'·'+dur:''}</div><div class="mono dim" style="font-size:11px">${exList}</div>`;
+  } else html += `<div class="mono dim" style="font-size:12px">None</div>`;
+  html += `</div>`;
+
+  // Habits
+  html += `<div style="margin-bottom:14px"><div class="mono dimmer" style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">◎ Habits (${doneHabits.length}/${S.habits.length})</div>`;
+  html += doneHabits.length ? doneHabits.map(h=>`<div style="font-size:13px;color:var(--green)">✓ ${h.name}</div>`).join('') : `<div class="mono dim" style="font-size:12px">None</div>`;
+  html += `</div>`;
+
+  // Reminders
+  if (rems.length) {
+    html += `<div style="margin-bottom:14px"><div class="mono dimmer" style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">⏰ Reminders</div>`;
+    html += rems.map(r=>`<div style="font-size:13px">${r.done?'✓ ':''}<span style="color:${r.done?'var(--text2)':'var(--text)'}">${r.title}</span></div>`).join('');
+    html += `</div>`;
+  }
+
+  // NoFap
+  if (S.nofap) {
+    html += `<div><div class="mono dimmer" style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">💪 NoFap</div>`;
+    html += `<div style="font-size:13px;color:${isRel?'var(--red)':'var(--green)'}">${isRel?'⚠ Relapse logged':'✓ Clean day'}</div></div>`;
+  }
+
+  document.getElementById('cal-modal-body').innerHTML = html;
+  openModal('modal-cal');
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 9. NOFAP
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function nofapStreak() {
+  if (!S.nofap?.startDate) return 0;
+  const diff = daysBetween(S.nofap.startDate, today());
+  return Math.max(0, diff + 1);
 }
 
 function renderNoFap() {
-  const container = document.getElementById('nofap-content');
-  container.innerHTML = '';
-
-  if (!state.nofap) {
-    container.innerHTML = `
-      <div style="text-align:center;padding:48px 20px">
+  const el = document.getElementById('nofap-content');
+  if (!S.nofap) {
+    el.innerHTML = `
+      <div class="nf-hero">
         <div style="font-size:52px;margin-bottom:16px">💪</div>
-        <div style="font-size:18px;font-weight:700;margin-bottom:8px">Start Your Journey</div>
-        <div style="font-size:14px;color:var(--text-2);margin-bottom:28px;line-height:1.6">Track your NoFap streak.<br>Every day counts.</div>
-        <button class="btn btn-primary" onclick="startNoFap()" style="padding:14px 32px;font-size:16px">Begin Today</button>
+        <div style="font-size:20px;font-weight:800;margin-bottom:8px">Start Your Streak</div>
+        <div class="mono dim" style="font-size:12px;margin-bottom:28px;line-height:1.8">Track discipline. Build the man.</div>
+        <button class="btn btn-accent" onclick="startNoFap()" style="padding:14px 32px">Begin Today</button>
       </div>`;
     return;
   }
 
-  const streak  = nofapCurrentStreak();
-  const longest = state.nofap.longestStreak ?? 0;
-  const relapses = (state.nofap.relapses ?? []).slice().reverse();
+  const streak  = nofapStreak();
+  const longest = S.nofap.longestStreak ?? 0;
+  const relapses = [...(S.nofap.relapses ?? [])].reverse();
+  const pct90 = Math.min(100, Math.round((streak/90)*100));
 
-  // Ring fill: goal 90 days
-  const pct = Math.min((streak / 90) * 100, 100).toFixed(1);
-
-  container.innerHTML = `
-    <div class="nofap-hero">
-      <div class="nofap-ring" style="--ring-pct:${pct}%">
-        <div class="nofap-ring-inner">
-          <div class="nofap-days">${streak}</div>
-          <div class="nofap-unit">days clean</div>
-        </div>
-      </div>
-      <div style="font-size:13px;color:var(--text-2)">Goal: 90 days · ${pct}% complete</div>
-    </div>
-
-    <div class="nofap-stat-row">
-      <div class="nofap-stat">
-        <div class="nofap-stat-val">${streak}</div>
-        <div class="nofap-stat-lbl">Current</div>
-      </div>
-      <div class="nofap-stat">
-        <div class="nofap-stat-val">${longest}</div>
-        <div class="nofap-stat-lbl">Longest</div>
-      </div>
-      <div class="nofap-stat">
-        <div class="nofap-stat-val">${relapses.length}</div>
-        <div class="nofap-stat-lbl">Relapses</div>
+  el.innerHTML = `
+    <div class="nf-hero">
+      <div class="nf-big">${streak}</div>
+      <div class="nf-sub">DAYS CLEAN · ${pct90}% TO 90 DAY GOAL</div>
+      <div class="prog-track mt12" style="width:200px;margin:0 auto">
+        <div class="prog-fill prog-accent" style="width:${pct90}%"></div>
       </div>
     </div>
 
-    <div style="padding:0 16px;margin-bottom:16px">
-      <div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Started: ${formatDate(state.nofap.startDate)}</div>
-      <button class="btn btn-danger btn-full" onclick="openModal('modal-nofap-reset')">Log Relapse</button>
+    <div class="nf-stats">
+      <div class="nf-stat"><div class="nf-stat-val">${streak}</div><div class="nf-stat-lbl">Current</div></div>
+      <div class="nf-stat"><div class="nf-stat-val">${longest}</div><div class="nf-stat-lbl">Longest</div></div>
+      <div class="nf-stat"><div class="nf-stat-val">${relapses.length}</div><div class="nf-stat-lbl">Relapses</div></div>
+    </div>
+
+    <div style="padding:0 14px;margin-bottom:16px">
+      <div class="mono dim" style="font-size:11px;margin-bottom:10px">Started: ${formatDate(S.nofap.startDate)}</div>
+      <button class="btn btn-danger btn-full" onclick="openModal('modal-relapse')">Log Relapse</button>
     </div>
 
     ${relapses.length ? `
-      <p class="section-label">Relapse History</p>
-      ${relapses.map(d => `
-        <div class="relapse-item">
-          <span class="relapse-date">${formatDate(d)}</span>
-          <span class="relapse-label">Relapse</span>
+      <span class="lbl">Relapse History</span>
+      ${relapses.map(d=>`
+        <div class="relapse-row">
+          <span style="font-size:13px;font-weight:600">${formatDate(d)}</span>
+          <span class="relapse-badge">Relapse</span>
         </div>`).join('')}` : ''}`;
 }
 
 function startNoFap() {
-  state.nofap = { startDate: today(), longestStreak: 1, relapses: [] };
-  save('nofap');
-  renderNoFap();
-  renderDashboard();
-  showToast('Streak started! You got this 💪');
+  S.nofap = { startDate: today(), longestStreak: 1, relapses: [] };
+  persist('nofap'); renderNoFap(); renderDashboard();
+  showToast('Streak started! 💪');
 }
 
 function confirmRelapse() {
-  if (!state.nofap) return;
+  if (!S.nofap) return;
+  const streak = nofapStreak();
+  if (streak > (S.nofap.longestStreak || 0)) S.nofap.longestStreak = streak;
+  S.nofap.relapses.push(today());
+  S.nofap.startDate = today();
+  persist('nofap');
+  closeModal('modal-relapse');
+  renderNoFap(); renderDashboard(); renderCalendar();
+  showToast('Logged. Reset. Rise again.');
+}
 
-  const streak = nofapCurrentStreak();
-  // Update longest if needed
-  if (streak > (state.nofap.longestStreak ?? 0)) {
-    state.nofap.longestStreak = streak;
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 10. ANALYTICS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderAnalytics() {
+  drawVolumeChart();
+  drawFreqChart();
+  drawDisciplineChart();
+  drawHeatmap();
+}
+
+/** Draw bar chart on canvas with custom data */
+function drawBarChart(canvasId, labels, datasets, opts={}) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width  = rect.width * devicePixelRatio;
+  canvas.height = parseInt(canvas.parentElement.style.height || '160') * devicePixelRatio;
+  canvas.style.height = canvas.parentElement.style.height || '160px';
+  const ctx = canvas.getContext('2d');
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = rect.width, H = parseInt(canvas.parentElement.style.height || '160');
+  const pad = {t:10,r:10,b:28,l:36};
+  const cW = W - pad.l - pad.r, cH = H - pad.t - pad.b;
+  const maxVal = Math.max(...datasets.flatMap(d=>d.data), 1);
+  const gridLines = 4;
+  const isDark = !document.body.classList.contains('light');
+
+  ctx.clearRect(0,0,W,H);
+  // Grid lines
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+  ctx.lineWidth = 1;
+  for (let i=0;i<=gridLines;i++) {
+    const y = pad.t + (cH * (1 - i/gridLines));
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l+cW, y); ctx.stroke();
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.35)';
+    ctx.font = `${9*devicePixelRatio/devicePixelRatio}px DM Mono, monospace`;
+    ctx.textAlign='right';
+    ctx.fillText(Math.round(maxVal*i/gridLines), pad.l-4, y+3);
   }
-  // Log relapse date and reset start to tomorrow... actually reset to today+1 means starting fresh from today
-  state.nofap.relapses.push(today());
-  state.nofap.startDate = today(); // restart from today
 
-  save('nofap');
-  closeModal('modal-nofap-reset');
-  renderNoFap();
-  renderDashboard();
-  renderCalendar();
-  showToast('Logged. Reset. Get back up.');
-}
+  const barGroup = cW / labels.length;
+  const barW = (barGroup / datasets.length) * 0.72;
+  const gap = barGroup * 0.1;
 
-// ══════════════════════════════════════
-// HISTORY
-// ══════════════════════════════════════
-
-function renderHistory() {
-  const container = document.getElementById('history-list');
-  container.innerHTML = '';
-
-  if (!state.workouts.length) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">📋</div><p>Complete your first workout to see history</p></div>`;
-    return;
-  }
-
-  state.workouts.forEach(w => {
-    const el = document.createElement('div');
-    el.className = 'history-item';
-    const exSummary = w.exercises.map(e => {
-      const done = e.sets.filter(s => s.done).length;
-      return `${e.name} (${done}/${e.sets.length} sets)`;
-    }).join(' · ');
-    const duration = w.endTime ? Math.round((w.endTime - w.startTime) / 60000) : null;
-    el.innerHTML = `
-      <div class="history-date">${formatRelDate(w.date)}</div>
-      <div class="history-name">${w.name}${duration ? ` <span style="font-weight:400;color:var(--text-2);font-size:13px">· ${duration}min</span>` : ''}</div>
-      <div class="history-exercises">${exSummary || 'No exercises logged'}</div>`;
-    container.appendChild(el);
-  });
-}
-
-// ══════════════════════════════════════
-// MODALS (shared)
-// ══════════════════════════════════════
-
-function openModal(id) {
-  document.getElementById(id).classList.add('open');
-}
-function closeModal(id) {
-  document.getElementById(id).classList.remove('open');
-}
-
-// ══════════════════════════════════════
-// INIT
-// ══════════════════════════════════════
-
-document.addEventListener('DOMContentLoaded', () => {
-  load();
-
-  // Navigation buttons
-  document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => navigate(btn.dataset.page));
-  });
-
-  // Close modals when tapping the overlay background
-  document.querySelectorAll('.modal-overlay').forEach(overlay => {
-    overlay.addEventListener('click', e => {
-      if (e.target === overlay) overlay.classList.remove('open');
+  datasets.forEach((ds, di) => {
+    ctx.fillStyle = ds.color || 'rgba(200,255,0,0.8)';
+    ds.data.forEach((val, li) => {
+      const x = pad.l + li*barGroup + di*(barW+gap) + gap;
+      const h = cH * (val/maxVal);
+      const y = pad.t + cH - h;
+      const r = Math.min(3, h/2);
+      ctx.beginPath();
+      ctx.moveTo(x+r, y); ctx.lineTo(x+barW-r, y);
+      ctx.quadraticCurveTo(x+barW, y, x+barW, y+r);
+      ctx.lineTo(x+barW, y+h); ctx.lineTo(x, y+h);
+      ctx.lineTo(x, y+r); ctx.quadraticCurveTo(x, y, x+r, y);
+      ctx.fill();
     });
   });
 
-  // Enter key shortcuts in modals
-  document.getElementById('new-workout-name').addEventListener('keydown',     e => { if (e.key==='Enter') createWorkout(); });
-  document.getElementById('habit-name-input').addEventListener('keydown',     e => { if (e.key==='Enter') addHabit(); });
-  document.getElementById('reminder-title-input').addEventListener('keydown', e => { if (e.key==='Enter') saveReminder(); });
+  // X labels
+  ctx.fillStyle = isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.4)';
+  ctx.font = `9px DM Mono, monospace`; ctx.textAlign='center';
+  labels.forEach((lbl, i) => {
+    ctx.fillText(lbl, pad.l + i*barGroup + barGroup/2, H-6);
+  });
+}
 
-  // Render starting page
+function drawLineChart(canvasId, labels, datasets, opts={}) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width  = rect.width * devicePixelRatio;
+  canvas.height = parseInt(canvas.parentElement.style.height || '140') * devicePixelRatio;
+  canvas.style.height = canvas.parentElement.style.height || '140px';
+  const ctx = canvas.getContext('2d');
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = rect.width, H = parseInt(canvas.parentElement.style.height || '140');
+  const pad = {t:8,r:10,b:24,l:36};
+  const cW = W-pad.l-pad.r, cH = H-pad.t-pad.b;
+  const allVals = datasets.flatMap(d=>d.data.filter(v=>v!=null));
+  const maxVal = Math.max(...allVals, 1);
+  const minVal = Math.min(...allVals, 0);
+  const range = maxVal - minVal || 1;
+  const isDark = !document.body.classList.contains('light');
+  const n = labels.length;
+
+  ctx.clearRect(0,0,W,H);
+  // Grid
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+  for (let i=0;i<=3;i++) {
+    const y = pad.t + cH*(1-i/3);
+    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(pad.l+cW,y); ctx.stroke();
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.4)';
+    ctx.font='9px DM Mono,monospace'; ctx.textAlign='right';
+    ctx.fillText((minVal + range*i/3).toFixed(1), pad.l-4, y+3);
+  }
+
+  datasets.forEach(ds => {
+    const pts = ds.data.map((v,i) => v!=null ? {
+      x: pad.l + (n>1 ? i*cW/(n-1) : cW/2),
+      y: pad.t + cH*(1-(v-minVal)/range)
+    } : null).filter(Boolean);
+    if (pts.length < 2) return;
+
+    // Gradient fill
+    const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t+cH);
+    grad.addColorStop(0, ds.color.replace(')',',0.3)').replace('rgb','rgba'));
+    grad.addColorStop(1, 'transparent');
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pad.t+cH);
+    pts.forEach(p => ctx.lineTo(p.x, p.y));
+    ctx.lineTo(pts[pts.length-1].x, pad.t+cH);
+    ctx.closePath(); ctx.fillStyle=grad; ctx.fill();
+
+    // Line
+    ctx.beginPath(); ctx.strokeStyle=ds.color; ctx.lineWidth=2; ctx.lineJoin='round';
+    pts.forEach((p,i) => i===0 ? ctx.moveTo(p.x,p.y) : ctx.lineTo(p.x,p.y));
+    ctx.stroke();
+
+    // Dots
+    pts.forEach(p => {
+      ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2);
+      ctx.fillStyle=ds.color; ctx.fill();
+    });
+  });
+
+  // X labels
+  ctx.fillStyle = isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.4)';
+  ctx.font='9px DM Mono,monospace'; ctx.textAlign='center';
+  labels.forEach((l,i)=>{
+    if(n<=10||i%(Math.ceil(n/10))===0)
+      ctx.fillText(l, pad.l+(n>1?i*cW/(n-1):cW/2), H-4);
+  });
+}
+
+// ── Weekly Volume by Muscle ──────────────────
+
+function drawVolumeChart() {
+  const muscles = ['chest','back','shoulders','biceps','triceps','legs','core'];
+  const colors  = ['rgba(200,255,0,.8)','rgba(77,163,255,.8)','rgba(57,217,138,.8)',
+                   'rgba(255,159,66,.8)','rgba(176,106,255,.8)','rgba(255,92,92,.8)','rgba(255,255,255,.4)'];
+  const labels = ['This Week'];
+
+  // Get start of current week (Sunday)
+  const now = new Date(); const day = now.getDay();
+  const weekStart = isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate()-day));
+  const weekEnd   = today();
+
+  const weekWorkouts = S.workouts.filter(w => w.date >= weekStart && w.date <= weekEnd);
+
+  const datasets = muscles.map((m, mi) => {
+    const vol = weekWorkouts.reduce((sum, wk) => {
+      return sum + wk.exercises
+        .filter(ex => ex.muscle === m)
+        .reduce((s2, ex) => s2 + ex.sets.filter(st=>st.done).reduce((s3,st)=>s3+(parseFloat(st.weight)||0)*(parseFloat(st.reps)||0),0), 0);
+    }, 0);
+    return { data: [vol], color: colors[mi], label: m };
+  });
+
+  // Combine into grouped bars: one bar per muscle
+  const data = datasets.map(d => d.data[0]);
+  const total = data.reduce((a,b)=>a+b,0);
+
+  // Render as horizontal bar list since data is single-week
+  const canvas = document.getElementById('chart-volume');
+  if (!canvas) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width  = rect.width * devicePixelRatio;
+  canvas.height = 160 * devicePixelRatio;
+  canvas.style.height = '160px';
+  const ctx = canvas.getContext('2d');
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = rect.width, H = 160;
+  const isDark = !document.body.classList.contains('light');
+  const maxV = Math.max(...data, 1);
+  const bH = 14, gap = 6;
+  const lblW = 72, barArea = W - lblW - 16;
+
+  ctx.clearRect(0,0,W,H);
+  muscles.forEach((m, i) => {
+    const y = i*(bH+gap)+8;
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    ctx.beginPath(); ctx.roundRect(lblW, y, barArea, bH, 4); ctx.fill();
+    const bW = barArea * (data[i]/maxV);
+    ctx.fillStyle = colors[i];
+    ctx.beginPath(); ctx.roundRect(lblW, y, bW, bH, 4); ctx.fill();
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.5)';
+    ctx.font = '10px DM Mono,monospace'; ctx.textAlign='right';
+    ctx.fillText(m, lblW-6, y+bH-2);
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.6)';
+    ctx.textAlign='left';
+    ctx.fillText(data[i] > 0 ? Math.round(data[i])+'kg' : '—', lblW+bW+4, y+bH-2);
+  });
+}
+
+// ── Workout Frequency ────────────────────────
+
+function drawFreqChart() {
+  // Last 8 weeks
+  const weeks = [];
+  const now = new Date();
+  for (let w=7; w>=0; w--) {
+    const d = new Date(now); d.setDate(d.getDate() - w*7);
+    const start = isoDate(new Date(d.getFullYear(), d.getMonth(), d.getDate()-d.getDay()));
+    const end   = isoDate(new Date(d.getFullYear(), d.getMonth(), d.getDate()-d.getDay()+6));
+    const count = S.workouts.filter(wk => wk.date >= start && wk.date <= end).length;
+    const lbl = `W${isoWeek(d).split('-')[1]}`;
+    weeks.push({ lbl, count });
+  }
+  drawBarChart('chart-freq',
+    weeks.map(w=>w.lbl),
+    [{ data: weeks.map(w=>w.count), color:'rgba(200,255,0,0.75)' }]
+  );
+}
+
+// ── Discipline Score chart (last 14 days) ────
+
+function drawDisciplineChart() {
+  const days = [];
+  for (let i=13; i>=0; i--) {
+    const d = new Date(); d.setDate(d.getDate()-i);
+    const ds = isoDate(d);
+    days.push({ lbl: `${d.getMonth()+1}/${d.getDate()}`, score: calcDisciplineScore(ds) });
+  }
+  drawLineChart('chart-discipline',
+    days.map(d=>d.lbl),
+    [{ data: days.map(d=>d.score), color:'rgba(200,255,0,1)' }]
+  );
+}
+
+// ── Heatmap (84 days = 12 weeks) ────────────
+
+function drawHeatmap() {
+  const wrap = document.getElementById('heatmap-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const wkSet = new Set(S.workouts.map(w=>w.date));
+  for (let i=83; i>=0; i--) {
+    const d = new Date(); d.setDate(d.getDate()-i);
+    const ds = isoDate(d);
+    const inWk = wkSet.has(ds);
+    const habits = S.habits;
+    const doneH = habits.filter(h=>S.habitLogs[h.id]?.[ds]).length;
+    const pctH  = habits.length ? doneH/habits.length : 0;
+    const level = inWk ? 4 : pctH >= .75 ? 3 : pctH >= .5 ? 2 : pctH > 0 ? 1 : 0;
+    const cell = document.createElement('div');
+    cell.className = `hm-cell hm-${level}`;
+    cell.title = ds;
+    wrap.appendChild(cell);
+  }
+}
+
+// ── 1RM Calculator ──────────────────────────
+
+function calc1RM() {
+  const wt   = parseFloat(document.getElementById('orm-wt').value);
+  const reps = parseInt(document.getElementById('orm-reps').value);
+  const ex   = document.getElementById('orm-ex').value.trim() || 'Exercise';
+  if (!wt || !reps) { showToast('Enter weight and reps'); return; }
+  // Epley formula
+  const orm = wt * (1 + reps/30);
+  document.getElementById('orm-result').textContent =
+    `${ex}: ~${orm.toFixed(1)} kg (${(orm*2.205).toFixed(1)} lbs)`;
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 11. BODY METRICS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderMetrics() {
+  const last = S.metrics[S.metrics.length - 1];
+  const el = document.getElementById('metrics-summary');
+  el.innerHTML = last ? `
+    <div class="metric-card"><div class="metric-val accent">${last.weight??'—'}</div><div class="metric-lbl">Weight kg</div></div>
+    <div class="metric-card"><div class="metric-val blue">${last.bf??'—'}${last.bf?'%':''}</div><div class="metric-lbl">Body Fat</div></div>
+    <div class="metric-card"><div class="metric-val green">${last.sleep??'—'}</div><div class="metric-lbl">Sleep hrs</div></div>
+    <div class="metric-card"><div class="metric-val orange">${last.mood??'—'}/5</div><div class="metric-lbl">Mood</div></div>` :
+    `<div class="metric-card" style="grid-column:1/-1;text-align:center"><div class="mono dim" style="font-size:12px">No data yet · tap ＋ Log</div></div>`;
+
+  // Weight trend
+  drawMetricLine('chart-weight', S.metrics.slice(-14), m=>m.weight, 'rgba(200,255,0,1)', 'Weight');
+  // Sleep + mood
+  const sleepData  = S.metrics.slice(-14).map(m=>m.sleep);
+  const moodData   = S.metrics.slice(-14).map(m=>m.mood?m.mood*2:null); // scale mood to hrs range
+  const metLbls    = S.metrics.slice(-14).map(m=>m.date.slice(5));
+  drawLineChart('chart-sleep', metLbls, [
+    { data: sleepData, color:'rgba(77,163,255,1)' },
+    { data: moodData,  color:'rgba(255,159,66,0.7)' },
+  ]);
+
+  // Log list
+  const logEl = document.getElementById('metrics-log');
+  logEl.innerHTML = '';
+  [...S.metrics].reverse().slice(0,20).forEach(m => {
+    const row = document.createElement('div');
+    row.className = 'log-row';
+    row.innerHTML = `
+      <span class="log-date">${formatRelDate(m.date)}</span>
+      <div class="log-vals">
+        ${m.weight!=null?`<span class="log-val accent">${m.weight}kg</span>`:''}
+        ${m.bf!=null?`<span class="log-val blue">${m.bf}%</span>`:''}
+        ${m.sleep!=null?`<span class="log-val green">${m.sleep}h</span>`:''}
+        ${m.mood!=null?`<span class="log-val orange">${m.mood}⭐</span>`:''}
+      </div>
+      <button class="btn btn-ghost btn-sm btn-icon" style="font-size:12px;color:var(--red)" onclick="deleteMetric('${m.id}')">✕</button>`;
+    logEl.appendChild(row);
+  });
+}
+
+function drawMetricLine(id, data, getter, color, label) {
+  const vals  = data.map(getter);
+  const lbls  = data.map(m=>m.date.slice(5));
+  drawLineChart(id, lbls, [{ data: vals, color }]);
+}
+
+function saveMetric() {
+  const w = parseFloat(document.getElementById('met-weight').value) || null;
+  const b = parseFloat(document.getElementById('met-bf').value)     || null;
+  const sl = parseFloat(document.getElementById('met-sleep').value) || null;
+  const mo = parseInt(document.getElementById('met-mood').value)    || null;
+  if (!w && !b && !sl && !mo) { showToast('Enter at least one value'); return; }
+  const t = today();
+  // Update today's entry if exists
+  const existing = S.metrics.find(m => m.date === t);
+  if (existing) {
+    if (w!=null) existing.weight=w; if (b!=null) existing.bf=b;
+    if (sl!=null) existing.sleep=sl; if (mo!=null) existing.mood=mo;
+  } else {
+    S.metrics.push({ id:uid(), date:t, weight:w, bf:b, sleep:sl, mood:mo });
+  }
+  persist('metrics');
+  closeModal('modal-metric');
+  renderMetrics(); renderDashboard();
+  showToast('Metrics logged');
+}
+
+function deleteMetric(id) {
+  S.metrics = S.metrics.filter(m => m.id !== id); persist('metrics');
+  renderMetrics(); renderDashboard();
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 12. GOALS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderGoals() {
+  const el = document.getElementById('goals-content');
+  el.innerHTML = '';
+  if (!S.goals.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">🎯</div><p>Add your first goal above</p></div>`; return;
+  }
+  S.goals.forEach(g => {
+    const current = getGoalCurrent(g);
+    const pct = Math.min(100, Math.round((current/g.target)*100));
+    const remaining = Math.max(0, g.target - current);
+    const row = document.createElement('div');
+    row.className = 'goal-row';
+    row.innerHTML = `
+      <div class="row sb mb8">
+        <div class="goal-title">${g.title}</div>
+        <div class="row gap8">
+          <span class="mono" style="font-size:12px;color:var(--accent)">${pct}%</span>
+          <button class="btn btn-ghost btn-sm btn-icon" style="font-size:12px;color:var(--red)" onclick="deleteGoal('${g.id}')">✕</button>
+        </div>
+      </div>
+      <div class="goal-meta">${g.type.toUpperCase()} · ${current} / ${g.target} ${g.unit} · ${remaining} ${g.unit} to go</div>
+      <div class="prog-track"><div class="prog-fill ${pct>=100?'prog-green':'prog-accent'}" style="width:${pct}%"></div></div>`;
+    el.appendChild(row);
+  });
+}
+
+/** Dynamically compute current value from real data */
+function getGoalCurrent(g) {
+  if (g.type === 'strength') return g.current || 0;
+  if (g.type === 'habit') {
+    const maxStreak = S.habits.reduce((m, h) => Math.max(m, calcHabitStreak(h.id)), 0);
+    return maxStreak;
+  }
+  if (g.type === 'nofap')  return nofapStreak();
+  if (g.type === 'body') {
+    const last = S.metrics[S.metrics.length-1];
+    return last?.weight ?? g.current ?? 0;
+  }
+  return g.current || 0;
+}
+
+function saveGoal() {
+  const title   = document.getElementById('goal-title').value.trim();
+  const type    = document.getElementById('goal-type').value;
+  const target  = parseFloat(document.getElementById('goal-target').value);
+  const current = parseFloat(document.getElementById('goal-current').value) || 0;
+  const unit    = document.getElementById('goal-unit').value.trim() || '';
+  if (!title || !target) { showToast('Enter title and target'); return; }
+  S.goals.push({ id:uid(), title, type, target, current, unit });
+  persist('goals');
+  closeModal('modal-goal');
+  renderGoals();
+  showToast('Goal added');
+}
+function deleteGoal(id) {
+  S.goals = S.goals.filter(g=>g.id!==id); persist('goals'); renderGoals();
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 13. FOCUS MODE
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+let focusInterval = null;
+let focusStartTime = null;
+let restMode = false;
+let restEnd = null;
+
+function openFocusMode() {
+  const scr = document.getElementById('focus-screen');
+  scr.classList.add('open');
+  focusStartTime = Date.now();
+  restMode = false;
+  document.getElementById('focus-label').textContent = 'WORKOUT';
+  document.getElementById('focus-ring-fill').style.strokeDashoffset = '628';
+  if (S.activeWk) {
+    const ex = S.activeWk.exercises[0];
+    document.getElementById('focus-ex-name').textContent = ex ? ex.name : '—';
+    document.getElementById('focus-set-info').textContent = ex ? `${ex.sets.length} sets` : '—';
+  }
+  clearInterval(focusInterval);
+  focusInterval = setInterval(focusTick, 1000);
+}
+
+function closeFocusMode() {
+  document.getElementById('focus-screen').classList.remove('open');
+  clearInterval(focusInterval); focusInterval=null;
+}
+
+function focusTick() {
+  const now = Date.now();
+  if (restMode) {
+    const rem = Math.max(0, Math.ceil((restEnd - now) / 1000));
+    document.getElementById('focus-time').textContent = fmtTime(rem);
+    document.getElementById('focus-label').textContent = 'REST';
+    const totalRest = (restEnd - focusStartTime) / 1000;
+    const pct = 1 - (rem / totalRest);
+    const offset = 628 * (1 - pct);
+    document.getElementById('focus-ring-fill').style.strokeDashoffset = offset;
+    if (rem <= 0) { restMode=false; document.getElementById('focus-label').textContent='WORKOUT'; }
+  } else {
+    const elapsed = Math.floor((now - focusStartTime) / 1000);
+    document.getElementById('focus-time').textContent = fmtTime(elapsed);
+    document.getElementById('focus-label').textContent = 'WORKOUT';
+    document.getElementById('focus-ring-fill').style.strokeDashoffset = '628';
+  }
+}
+
+function focusRestTimer(secs) {
+  restMode = true;
+  focusStartTime = Date.now();
+  restEnd = Date.now() + secs * 1000;
+}
+
+function fmtTime(s) { return `${pad(Math.floor(s/60))}:${pad(s%60)}`; }
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 14. HISTORY
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderHistory() {
+  const el = document.getElementById('history-content');
+  el.innerHTML = '';
+  if (!S.workouts.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">📋</div><p>No workouts yet</p></div>`; return;
+  }
+  S.workouts.forEach(w => {
+    const dur = w.endTime ? Math.round((w.endTime-w.startTime)/60000) : null;
+    const exs = w.exercises.map(e=>`${e.name} (${e.sets.filter(s=>s.done).length}/${e.sets.length})`).join(' · ');
+    const row = document.createElement('div');
+    row.className = 'hist-row';
+    row.innerHTML = `
+      <div class="hist-date">${formatRelDate(w.date)}</div>
+      <div class="hist-name">${w.name}${dur?` <span class="mono dim" style="font-size:12px;font-weight:400">· ${dur}min</span>`:''}</div>
+      <div class="hist-meta">${exs||'No exercises'}</div>`;
+    el.appendChild(row);
+  });
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 15. SETTINGS & EXPORT
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function renderSettings() {
+  document.getElementById('set-theme').checked    = S.settings.dark;
+  document.getElementById('set-hardmode').checked = S.settings.hardMode;
+  document.getElementById('theme-toggle').textContent = S.settings.dark ? '🌙' : '☀️';
+  const ref = S.reflection[isoWeek()];
+  document.getElementById('reflection-text').value = ref || '';
+}
+
+function toggleTheme() {
+  S.settings.dark = !S.settings.dark;
+  applyTheme();
+  persist('settings');
+  if (document.getElementById('set-theme')) document.getElementById('set-theme').checked = S.settings.dark;
+  document.getElementById('theme-toggle').textContent = S.settings.dark ? '🌙' : '☀️';
+}
+
+function applyTheme() {
+  document.body.classList.toggle('light', !S.settings.dark);
+}
+
+function toggleHardMode() {
+  S.settings.hardMode = !S.settings.hardMode;
+  persist('settings');
+  showToast(`Hard Mode ${S.settings.hardMode?'ON ⚔':'OFF'}`);
+}
+
+function saveReflection() {
+  const text = document.getElementById('reflection-text').value.trim();
+  S.reflection[isoWeek()] = text;
+  persist('reflection');
+  closeModal('modal-reflection');
+  showToast('Reflection saved');
+}
+
+function exportWeeklySummary() {
+  const todayStr = today();
+  const now = new Date();
+  const weekStart = isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate()-now.getDay()));
+  const workoutsThisWeek = S.workouts.filter(w => w.date >= weekStart);
+  const habits = S.habits;
+  const doneH  = habits.filter(h => S.habitLogs[h.id]?.[todayStr]).length;
+  const nfStr  = nofapStreak();
+  const score  = calcDisciplineScore(todayStr);
+  const ref    = S.reflection[isoWeek()] || '(no reflection)';
+
+  const lines = [
+    `ASCEND PRO — Weekly Summary`,
+    `Generated: ${new Date().toLocaleDateString('en-US', {weekday:'long',month:'long',day:'numeric',year:'numeric'})}`,
+    ``,
+    `── DISCIPLINE SCORE ─────────────────`,
+    `Today's Score: ${score}/100`,
+    ``,
+    `── WORKOUTS ──────────────────────────`,
+    `This week: ${workoutsThisWeek.length} session(s)`,
+    ...workoutsThisWeek.map(w => {
+      const dur = w.endTime ? Math.round((w.endTime-w.startTime)/60000)+'min' : '';
+      return `  · ${w.name} ${dur} (${w.date})`;
+    }),
+    ``,
+    `── HABITS ────────────────────────────`,
+    `Today: ${doneH}/${habits.length} complete`,
+    ...habits.map(h => {
+      const streak = calcHabitStreak(h.id);
+      const done   = S.habitLogs[h.id]?.[todayStr] ? '✓' : '✗';
+      return `  ${done} ${h.name} — streak: ${streak}d`;
+    }),
+    ``,
+    `── NOFAP ─────────────────────────────`,
+    S.nofap ? `Current streak: ${nfStr}d | Longest: ${S.nofap.longestStreak}d` : 'Not started',
+    ``,
+    `── BODY METRICS ──────────────────────`,
+    ...(S.metrics.slice(-3).map(m=>`  ${m.date}: ${m.weight??''}kg BF:${m.bf??''}% Sleep:${m.sleep??''}h Mood:${m.mood??''}/5`)),
+    ``,
+    `── REFLECTION ────────────────────────`,
+    ref,
+    ``,
+    `────────────────────────────────────`,
+    `Ascend Pro · Personal Performance OS`,
+  ];
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = `ascend-summary-${todayStr}.txt`;
+  a.click(); URL.revokeObjectURL(url);
+  showToast('Summary exported 📤');
+}
+
+function clearAllData() {
+  if (!confirm('Delete ALL data? This cannot be undone.')) return;
+  Object.values(STORE).forEach(k => localStorage.removeItem(k));
+  location.reload();
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MODAL HELPERS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function openModal(id) { document.getElementById(id)?.classList.add('open'); }
+function closeModal(id) { document.getElementById(id)?.classList.remove('open'); }
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 16. INIT
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadAll();
+  applyTheme();
+
+  // Wire nav tabs
+  document.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.addEventListener('click', () => navigate(btn.dataset.page));
+  });
+
+  // Close modals on backdrop click
+  document.querySelectorAll('.modal-backdrop').forEach(bd => {
+    bd.addEventListener('click', e => { if (e.target===bd) bd.classList.remove('open'); });
+  });
+
+  // Keyboard shortcuts in modals
+  const shortcuts = [
+    ['wk-name',    createWorkout],
+    ['hab-name',   addHabit],
+    ['rem-title',  saveReminder],
+    ['goal-title', saveGoal],
+  ];
+  shortcuts.forEach(([id, fn]) => {
+    document.getElementById(id)?.addEventListener('keydown', e => { if(e.key==='Enter') fn(); });
+  });
+
+  // Open reminder modal from button (override inline onclick that calls wrong fn)
+  document.querySelector('[onclick="openModal(\'modal-reminder\')"]')?.addEventListener('click', () => {
+    document.getElementById('rem-modal-title').textContent = 'New Reminder';
+    document.getElementById('rem-edit-id').value  = '';
+    document.getElementById('rem-title').value    = '';
+    document.getElementById('rem-date').value     = today();
+    document.getElementById('rem-note').value     = '';
+  });
+
+  // Initial render
   navigate('dashboard');
 
-  // Register service worker for offline support
+  // Register service worker
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+    navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
   }
 });

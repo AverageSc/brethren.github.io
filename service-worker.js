@@ -1,36 +1,19 @@
-// Ascend PWA — Service Worker v2
-// Caches all assets for full offline capability
+// Ascend Pro — Service Worker v3
+const CACHE = 'ascend-pro-v3';
+const ASSETS = ['/', '/index.html', '/styles.css', '/script.js', '/manifest.json', '/icon-192.svg', '/icon-512.svg'];
 
-const CACHE_NAME = 'ascend-v2';
-const ASSETS = [
-  '/',
-  '/index.html',
-  '/styles.css',
-  '/script.js',
-  '/manifest.json'
-];
-
-// Install: pre-cache all core assets
 self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
-  );
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
   self.skipWaiting();
 });
 
-// Activate: clean up old cache versions
 self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
-    )
-  );
+  e.waitUntil(caches.keys().then(keys =>
+    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+  ));
   self.clients.claim();
 });
 
-// Fetch: cache-first, fallback to network
 self.addEventListener('fetch', e => {
-  e.respondWith(
-    caches.match(e.request).then(cached => cached || fetch(e.request))
-  );
+  e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));
 });
