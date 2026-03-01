@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ascend">
+  <meta name="theme-color" content="#0a0a0a">
+  <meta name="description" content="Minimalist gym & habit tracker">
+  <title>Ascend</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- TOAST -->
+  <div id="toast" class="toast"></div>
+
+  <!-- ══════════════════════════════════════
+       DASHBOARD
+  ══════════════════════════════════════ -->
+  <div id="page-dashboard" class="page active">
+    <div class="page-header">
+      <div class="greeting" id="dash-greeting">Good morning</div>
+      <h1>Ascend</h1>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="stat-value" id="dash-total-workouts">0</div>
+        <div class="stat-label">Workouts Done</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" id="dash-max-streak">0</div>
+        <div class="stat-label">Habit Streak 🔥</div>
+      </div>
+    </div>
+
+    <!-- NoFap summary -->
+    <p class="section-label">NoFap</p>
+    <div class="card card-clickable" onclick="navigate('nofap')">
+      <div class="row-space">
+        <div>
+          <div id="dash-nofap-streak" style="font-size:30px;font-weight:700;letter-spacing:-1px;color:var(--accent);line-height:1">—</div>
+          <div style="font-size:12px;color:var(--text-2);margin-top:3px" id="dash-nofap-label">Not started · tap to begin</div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:11px;color:var(--text-3);margin-bottom:2px">Longest</div>
+          <div id="dash-nofap-longest" style="font-size:18px;font-weight:600;color:var(--text-2)">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Habits today -->
+    <p class="section-label">Habits Today</p>
+    <div class="card">
+      <div class="row-space">
+        <div style="font-size:14px;font-weight:500" id="dash-habit-label">No habits yet</div>
+        <div class="habit-pct" id="dash-habit-pct">0%</div>
+      </div>
+      <div class="habit-bar-wrap">
+        <div class="habit-bar-bg">
+          <div class="habit-bar-fill" id="dash-habit-bar" style="width:0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Today reminders -->
+    <p class="section-label">Today's Reminders</p>
+    <div id="dash-reminders" style="padding:0 16px 4px"></div>
+
+    <!-- Today workout -->
+    <p class="section-label">Today's Workout</p>
+    <div id="dash-workout-preview" style="padding:0 16px 8px"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       WORKOUTS
+  ══════════════════════════════════════ -->
+  <div id="page-workouts" class="page">
+    <div class="page-header">
+      <h1>Workout</h1>
+      <div class="subtitle">Track your session</div>
+    </div>
+    <div id="workouts-list"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       HABITS
+  ══════════════════════════════════════ -->
+  <div id="page-habits" class="page">
+    <div class="page-header">
+      <div class="row-space">
+        <div>
+          <h1>Habits</h1>
+          <div class="subtitle">Long press to delete</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="openAddHabitModal()">＋ Add</button>
+      </div>
+    </div>
+    <div id="habits-list"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       CALENDAR
+  ══════════════════════════════════════ -->
+  <div id="page-calendar" class="page">
+    <div class="page-header">
+      <div class="row-space" style="align-items:center">
+        <button class="btn btn-ghost btn-icon" onclick="calShift(-1)">‹</button>
+        <h1 id="cal-title" style="font-size:20px;letter-spacing:-0.3px"></h1>
+        <button class="btn btn-ghost btn-icon" onclick="calShift(1)">›</button>
+      </div>
+    </div>
+
+    <div class="cal-legend">
+      <span><span class="cal-dot dot-workout"></span> Workout</span>
+      <span><span class="cal-dot dot-habit"></span> Habits</span>
+      <span><span class="cal-dot dot-reminder"></span> Remind</span>
+      <span><span class="cal-dot dot-relapse"></span> Relapse</span>
+    </div>
+
+    <div class="cal-dow">
+      <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+    </div>
+
+    <div id="cal-grid" class="cal-grid"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       REMINDERS
+  ══════════════════════════════════════ -->
+  <div id="page-reminders" class="page">
+    <div class="page-header">
+      <div class="row-space">
+        <div>
+          <h1>Reminders</h1>
+          <div class="subtitle">Stay on track</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="openAddReminderModal()">＋ Add</button>
+      </div>
+    </div>
+    <div class="tab-row" id="reminder-tabs">
+      <button class="tab active" data-filter="today"    onclick="setReminderFilter('today')">Today</button>
+      <button class="tab"        data-filter="upcoming" onclick="setReminderFilter('upcoming')">Upcoming</button>
+      <button class="tab"        data-filter="done"     onclick="setReminderFilter('done')">Done</button>
+      <button class="tab"        data-filter="all"      onclick="setReminderFilter('all')">All</button>
+    </div>
+    <div id="reminders-list"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       NOFAP
+  ══════════════════════════════════════ -->
+  <div id="page-nofap" class="page">
+    <div class="page-header">
+      <h1>NoFap</h1>
+      <div class="subtitle">Discipline tracker</div>
+    </div>
+    <div id="nofap-content"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       HISTORY
+  ══════════════════════════════════════ -->
+  <div id="page-history" class="page">
+    <div class="page-header">
+      <h1>History</h1>
+      <div class="subtitle">Past workouts</div>
+    </div>
+    <div id="history-list"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       BOTTOM NAV  (6 items, compact)
+  ══════════════════════════════════════ -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-page="dashboard">
+      <span class="nav-icon">⊹</span>
+      <span class="nav-label">Home</span>
+    </button>
+    <button class="nav-btn" data-page="workouts">
+      <span class="nav-icon">🏋️</span>
+      <span class="nav-label">Workout</span>
+    </button>
+    <button class="nav-btn" data-page="habits">
+      <span class="nav-icon">◎</span>
+      <span class="nav-label">Habits</span>
+    </button>
+    <button class="nav-btn" data-page="calendar">
+      <span class="nav-icon">▦</span>
+      <span class="nav-label">Calendar</span>
+    </button>
+    <button class="nav-btn" data-page="reminders">
+      <span class="nav-icon">⏰</span>
+      <span class="nav-label">Remind</span>
+    </button>
+    <button class="nav-btn" data-page="nofap">
+      <span class="nav-icon">💪</span>
+      <span class="nav-label">NoFap</span>
+    </button>
+  </nav>
+
+</div><!-- .app -->
+
+<!-- ══════════════════════════════════════════════════
+     MODALS
+══════════════════════════════════════════════════ -->
+
+<!-- New Workout -->
+<div id="modal-new-workout" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">New Workout</div>
+    <div class="field">
+      <div class="field-label">Workout Name</div>
+      <input type="text" id="new-workout-name" placeholder="e.g. Push Day, Legs…" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-new-workout')">Cancel</button>
+      <button class="btn btn-primary"   style="flex:1" onclick="createWorkout()">Start →</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Exercise -->
+<div id="modal-add-exercise" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">Add Exercise</div>
+    <div class="field">
+      <div class="field-label">Exercise</div>
+      <input type="text" id="ex-name-input" placeholder="e.g. Bench Press" autocomplete="off">
+    </div>
+    <div class="input-row" style="margin-bottom:14px">
+      <div style="flex:1">
+        <div class="field-label">Sets</div>
+        <input type="number" id="ex-sets-input" value="3" min="1" max="20" inputmode="numeric">
+      </div>
+      <div style="flex:1">
+        <div class="field-label">Reps</div>
+        <input type="number" id="ex-reps-input" value="10" min="1" inputmode="numeric">
+      </div>
+      <div style="flex:1">
+        <div class="field-label">kg</div>
+        <input type="number" id="ex-weight-input" placeholder="—" inputmode="decimal">
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-add-exercise')">Cancel</button>
+      <button class="btn btn-primary"   style="flex:1" onclick="addExercise()">Add</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Habit -->
+<div id="modal-add-habit" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">New Habit</div>
+    <div class="field">
+      <div class="field-label">Habit Name</div>
+      <input type="text" id="habit-name-input" placeholder="e.g. Drink 1 gallon water" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-add-habit')">Cancel</button>
+      <button class="btn btn-primary"   style="flex:1" onclick="addHabit()">Add</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Edit Reminder -->
+<div id="modal-reminder" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="reminder-modal-title">New Reminder</div>
+    <input type="hidden" id="reminder-edit-id">
+    <div class="field">
+      <div class="field-label">Title</div>
+      <input type="text" id="reminder-title-input" placeholder="e.g. Take supplements" autocomplete="off">
+    </div>
+    <div class="field">
+      <div class="field-label">Date</div>
+      <input type="date" id="reminder-date-input">
+    </div>
+    <div class="field">
+      <div class="field-label">Note (optional)</div>
+      <input type="text" id="reminder-note-input" placeholder="Optional note…" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-reminder')">Cancel</button>
+      <button class="btn btn-primary"   style="flex:1" onclick="saveReminder()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Calendar Day Detail -->
+<div id="modal-cal-day" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="cal-day-title"></div>
+    <div id="cal-day-body"></div>
+    <div class="modal-actions" style="margin-top:16px">
+      <button class="btn btn-secondary btn-full" onclick="closeModal('modal-cal-day')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- NoFap Relapse Confirm -->
+<div id="modal-nofap-reset" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">Log Relapse</div>
+    <p style="color:var(--text-2);font-size:14px;margin-bottom:20px;line-height:1.7">
+      This will reset your current streak and record today as a relapse. Stay strong — every restart is a win.
+    </p>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" style="flex:1" onclick="closeModal('modal-nofap-reset')">Cancel</button>
+      <button class="btn btn-danger"    style="flex:1" onclick="confirmRelapse()">Log Relapse</button>
+    </div>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
